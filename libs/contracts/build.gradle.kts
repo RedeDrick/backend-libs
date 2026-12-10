@@ -6,8 +6,8 @@ dependencies {
 }
 publishing {
     publications.named<MavenPublication>("maven") {
-        groupId = "com.redevaley"
-        artifactId = "backend-contracts"
+        groupId = "com.redevaley.libs"
+        artifactId = "contracts"
         version = project.version.toString()
     }
 }

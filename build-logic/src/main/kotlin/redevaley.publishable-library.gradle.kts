@@ -18,7 +18,7 @@ publishing {
         if (buildChannel.get() == "production") {
             maven {
                 name = "githubPackages"
-                url = uri("https://maven.pkg.github.com/${System.getenv("GITHUB_REPOSITORY") ?: "rededrick/backend-libs"}")
+                url = uri("https://maven.pkg.github.com/${(System.getenv("GITHUB_REPOSITORY") ?: "rededrick/backend-libs").lowercase()}")
                 credentials {
                     username = System.getenv("GITHUB_ACTOR")
                     password = System.getenv("GITHUB_TOKEN")

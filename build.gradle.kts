@@ -35,7 +35,7 @@ if (buildChannel == "production") {
 }
 
 allprojects {
-    group = "com.redevaley"
+    group = "com.redevaley.libs"
     version = artifactVersion
     tasks.withType<Jar>().configureEach {
         manifest.attributes["Implementation-Version"] = artifactVersion
