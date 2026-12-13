@@ -27,6 +27,12 @@ publicadas no GitHub Packages com versão imutável `0.1.0-libs.<commit>`.
     ci:
       uses: RedeDrick/backend-libs/.github/workflows/service-ci.yml@<sha>
   ```
+- `.github/workflows/service-image.yml`: workflow reutilizável de publicação.
+  Publica só `:sha-<commit>`, faz scan Trivy do digest publicado, assina com
+  cosign keyless, verifica com a política do `deploy` e abre/atualiza o PR
+  `bot/staging/<api>` no `deploy`. Pré-requisitos e garantias em
+  `deploy/docs/publicacao-de-imagens.md`. A identidade do certificado é este
+  arquivo; renomeá-lo exige mudar `deploy/policy/signers.yaml` junto.
 
 ## Rodando localmente
 
