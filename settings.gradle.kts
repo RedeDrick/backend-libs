@@ -25,4 +25,5 @@ include(
     ":libs:security",
     ":libs:observability",
     ":libs:web",
+    ":libs:openapi-contract",
 )
