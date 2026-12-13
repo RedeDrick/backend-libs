@@ -34,6 +34,26 @@ publicadas no GitHub Packages com versão imutável `0.1.0-libs.<commit>`.
   `deploy/docs/publicacao-de-imagens.md`. A identidade do certificado é este
   arquivo; renomeá-lo exige mudar `deploy/policy/signers.yaml` junto.
 
+## Contrato OpenAPI (`libs/openapi-contract`)
+
+Biblioteca só de teste (ADR 010 do `backend`). Cada serviço guarda o próprio
+`src/main/resources/openapi/<serviço>.yaml` e um teste de integração que:
+
+1. compara as rotas reais do Ktor (`RouteInventory.of(application)`) com as
+   operações do documento (`OpenApiContract.diff`): rota sem documentação ou
+   documentação sem rota quebra o build;
+2. aplica o padrão (`OpenApiContract.lint`): `/v1`, `operationId`, `security`
+   explícita (rota pública com `x-valey-public`), erros 4xx/5xx com `ApiError`,
+   `Idempotency-Key` em POST/PATCH (ou `x-valey-idempotency` com o motivo),
+   `limit`/`size`/`page`/`offset` com mínimo e máximo, componentes canônicos
+   (`valey-components.yaml`) copiados sem mudança;
+3. chama toda operação como cliente anônimo (`ContractProbe`) e valida status,
+   corpo e `X-Request-ID` da resposta real contra o documento.
+
+```kotlin
+integrationTestImplementation("com.redevaley.libs:openapi-contract:$valeyLibrariesVersion")
+```
+
 ## Rodando localmente
 
 ```bash

@@ -50,5 +50,5 @@ jobs:
         run: |
           set -euo pipefail
           version="0.1.0-libs.${GITHUB_SHA}"
-          gradle --no-daemon --stacktrace -PbuildChannel=production -PversionBase="$version" :libs:core:publishProduction :libs:contracts:publishProduction :libs:database:publishProduction :libs:redis:publishProduction :libs:security:publishProduction :libs:observability:publishProduction :libs:web:publishProduction
+          gradle --no-daemon --stacktrace -PbuildChannel=production -PversionBase="$version" :libs:core:publishProduction :libs:contracts:publishProduction :libs:database:publishProduction :libs:redis:publishProduction :libs:security:publishProduction :libs:observability:publishProduction :libs:web:publishProduction :libs:openapi-contract:publishProduction
           echo "Shared libraries version: $version" >> "$GITHUB_STEP_SUMMARY"
