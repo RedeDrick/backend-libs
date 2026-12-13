@@ -69,7 +69,18 @@ object SerializerSchemas {
     }
 
     private fun schemaOf(descriptor: SerialDescriptor, out: MutableMap<String, Map<String, Any>>): Map<String, Any> {
-        val base: Map<String, Any> = when (val kind = descriptor.kind) {
+        val base = if (descriptor.serialName.removeSuffix("?") == JSON_ELEMENT) {
+            emptyMap() // free-form JSON (settings values): any type
+        } else {
+            kindSchema(descriptor, out)
+        }
+        if (!descriptor.isNullable) return base
+        // OpenAPI 3.0 cannot put `nullable` next to `$ref`; wrap it.
+        return if (base.containsKey("\$ref")) mapOf("nullable" to true, "allOf" to listOf(base)) else base + ("nullable" to true)
+    }
+
+    private fun kindSchema(descriptor: SerialDescriptor, out: MutableMap<String, Map<String, Any>>): Map<String, Any> =
+        when (val kind = descriptor.kind) {
             StructureKind.CLASS, StructureKind.OBJECT -> {
                 register(descriptor, out)
                 mapOf("\$ref" to "#/components/schemas/${componentName(descriptor)}")
@@ -80,10 +91,6 @@ object SerializerSchemas {
             is PrimitiveKind -> primitive(kind)
             is PolymorphicKind, SerialKind.CONTEXTUAL -> mapOf("type" to "object")
         }
-        if (!descriptor.isNullable) return base
-        // OpenAPI 3.0 cannot put `nullable` next to `$ref`; wrap it.
-        return if (base.containsKey("\$ref")) mapOf("nullable" to true, "allOf" to listOf(base)) else base + ("nullable" to true)
-    }
 
     private fun primitive(kind: PrimitiveKind): Map<String, Any> = when (kind) {
         PrimitiveKind.BOOLEAN -> mapOf("type" to "boolean")
@@ -96,6 +103,8 @@ object SerializerSchemas {
     private fun componentName(descriptor: SerialDescriptor): String =
         descriptor.serialName.removeSuffix("?").substringAfterLast('.').replace('$', '.')
             .substringAfterLast('.')
+
+    private const val JSON_ELEMENT = "kotlinx.serialization.json.JsonElement"
 
     private val STRUCTURAL = setOf("type", "properties", "required", "items", "enum", "nullable", "additionalProperties", "\$ref", "allOf")
 

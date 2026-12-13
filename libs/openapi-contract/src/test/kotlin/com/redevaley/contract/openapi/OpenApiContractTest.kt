@@ -18,6 +18,7 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.head
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -145,6 +146,19 @@ class OpenApiContractTest {
         assertTrue(results.getValue("GET /v1/items").problems.any { "body" in it.lowercase() }, results.toString())
         assertTrue(results.getValue("POST /v1/items").problems.any { "409" in it || "status" in it.lowercase() }, results.toString())
         assertEquals(emptyList(), results.getValue("GET /v1/items/{id}").problems)
+    }
+
+    @Test
+    fun `a HEAD response is valid without the body its schema describes`() {
+        val spec = OpenApiContract.parse(
+            sample.text.replace("  /v1/items/{id}:\n    get:\n      operationId: getItem", "  /v1/items/{id}:\n    head:\n      operationId: getItem"),
+        )
+        val (port, _) = start {
+            routing { head("/v1/items/{id}") { call.respond(HttpStatusCode.NotFound) } }
+        }
+        val result = ContractProbe(spec, "http://127.0.0.1:$port").probe(RouteOperation("HEAD", "/v1/items/{id}"))
+        assertEquals(404, result.status)
+        assertEquals(emptyList(), result.problems)
     }
 
     private fun start(module: Application.() -> Unit): Pair<Int, Set<RouteOperation>> {

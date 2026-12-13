@@ -29,6 +29,8 @@ class ResponseContract(contract: OpenApiContract) {
         val report = validator.validateResponse(path.substringBefore('?'), Request.Method.valueOf(method.uppercase()), builder.build())
         return report.messages
             .filter { it.level == ValidationReport.Level.ERROR }
+            // A HEAD response never has a body (RFC 9110); its documented schema describes the GET.
+            .filterNot { method.equals("HEAD", ignoreCase = true) && it.key == "validation.response.body.missing" }
             .map { "${it.key}: ${it.message}" }
     }
 }
