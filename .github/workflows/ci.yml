@@ -3,6 +3,14 @@ on:
   pull_request:
   push:
     branches: [master]
+    # libraries.yml already runs this same gate on pushes that only affect publishing.
+    paths-ignore:
+      - 'libs/**'
+      - 'build-logic/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/libraries.yml'
   workflow_dispatch:
 permissions:
   contents: read
