@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>MagicNumber:ScopedServiceCredentials.kt:ScopedServiceCredentialIssuer$32</ID>
+    <ID>MagicNumber:ScopedServiceCredentials.kt:ScopedServiceCredentialIssuer$3_600</ID>
+    <ID>MagicNumber:ScopedServiceCredentials.kt:ScopedServiceCredentialVerifier$32</ID>
+    <ID>MagicNumber:SecureTokens.kt:SecureTokens$32</ID>
+    <ID>ReturnCount:PermissionRules.kt:fun permissionAllowed: Boolean</ID>
+    <ID>ReturnCount:ScopedServiceCredentials.kt:InternalCredentialVerifier$fun verify: InternalCredentialResult</ID>
+  </CurrentIssues>
+</SmellBaseline>

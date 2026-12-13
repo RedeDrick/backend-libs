@@ -5,6 +5,7 @@ plugins {
     `java-library`
     kotlin("jvm")
     kotlin("plugin.serialization")
+    id("redevaley.quality")
 }
 
 java {

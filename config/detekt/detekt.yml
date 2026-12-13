@@ -1,0 +1,9 @@
+# Shared detekt rules for Rede Valey backend modules.
+# Builds on detekt's default config (buildUponDefaultConfig = true); only overrides live here.
+# Existing findings are recorded per module in detekt-baseline.xml; new findings fail `check`.
+style:
+  MaxLineLength:
+    maxLineLength: 160
+  WildcardImport:
+    active: true
+    excludeImports: []
