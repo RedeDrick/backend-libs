@@ -16,6 +16,10 @@ on:
       gradle-tasks:
         type: string
         default: build
+      image-jar:
+        description: Optional shaded JAR filename for reuse by the image workflow in the same run.
+        type: string
+        default: ''
 permissions:
   contents: read
   packages: read
@@ -35,17 +39,49 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: ${{ inputs.gradle-version }}
-          # Only default-branch builds write the cache; PRs read it, so a PR cannot poison it.
+          # PR runs may restore cache entries but never export them.
           cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Build and verify
         env:
           # Read-only access to com.redevaley.libs in GitHub Packages.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GRADLE_TASKS: ${{ inputs.gradle-tasks }}
+          IMAGE_JAR: ${{ github.event_name != 'pull_request' && inputs.image-jar || '' }}
         run: |
           set -euo pipefail
           read -ra tasks <<< "$GRADLE_TASKS"
+          if [[ -n "$IMAGE_JAR" ]]; then
+            [[ "$IMAGE_JAR" =~ ^[a-z][a-z0-9-]*\.jar$ ]] || { echo "::error::invalid image JAR filename"; exit 1; }
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              version="${GITHUB_REF_NAME#v}"
+              [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]
+              channel=production
+            else
+              version=$(awk -F= '$1 == "versionBase" { print $2; exit }' gradle.properties)
+              version=${version:-0.1.0}
+              channel=development
+            fi
+            export SOURCE_DIRTY=false
+            export BUILD_TIME
+            BUILD_TIME=$(git show -s --format=%cI "$GITHUB_SHA")
+            tasks+=("-PbuildChannel=$channel" "-PversionBase=$version" shadowJar)
+          fi
           gradle --no-daemon --stacktrace --continue "${tasks[@]}"
+          if [[ -n "$IMAGE_JAR" ]]; then
+            (cd build/libs && sha256sum -- "$IMAGE_JAR" > image-jar.sha256)
+          fi
+      - name: Upload verified service JAR
+        if: github.event_name != 'pull_request' && inputs.image-jar != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-service-jar-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            build/libs/${{ inputs.image-jar }}
+            build/libs/image-jar.sha256
+          if-no-files-found: error
+          # The JAR is an archive already; recompressing it delays publish.
+          compression-level: 0
+          retention-days: 7
       - name: Summarize tests and coverage
         if: always()
         shell: bash
