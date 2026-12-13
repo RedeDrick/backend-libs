@@ -3,8 +3,11 @@ package com.redevaley.redis.connection
 import io.lettuce.core.RedisClient
 import io.lettuce.core.api.StatefulRedisConnection
 import io.lettuce.core.api.async.RedisAsyncCommands
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 class RedisConnection private constructor(
     private val client: RedisClient,
@@ -13,8 +16,18 @@ class RedisConnection private constructor(
     val async: RedisAsyncCommands<String, String>
         get() = connection.async()
 
-    suspend fun healthy(): Boolean = withContext(Dispatchers.IO) {
-        runCatching { connection.sync().ping() == "PONG" }.getOrDefault(false)
+    /**
+     * Readiness probe. Bounded by [timeout] instead of Lettuce's command timeout
+     * (60 s by default), so /ready answers fast while Redis is unreachable.
+     */
+    suspend fun healthy(): Boolean = healthy(HEALTH_TIMEOUT)
+
+    suspend fun healthy(timeout: Duration): Boolean = try {
+        withTimeoutOrNull(timeout) { connection.async().ping().await() } == "PONG"
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        false
     }
 
     override fun close() {
@@ -23,6 +36,8 @@ class RedisConnection private constructor(
     }
 
     companion object {
+        private val HEALTH_TIMEOUT = 2.seconds
+
         fun open(uri: String?): RedisConnection? = uri?.takeIf(String::isNotBlank)?.let { value ->
             runCatching { RedisClient.create(value).let { client -> RedisConnection(client, client.connect()) } }.getOrNull()
         }

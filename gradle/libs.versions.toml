@@ -10,6 +10,9 @@ jjwt = "0.13.0"
 micrometer = "1.16.4"
 bcrypt = "0.4"
 dockerJava = "3.7.1"
+detekt = "2.0.0-alpha.8"
+kover = "0.9.11"
+testcontainers = "2.0.5"
 
 [libraries]
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect" }
@@ -42,6 +45,8 @@ logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "lo
 bcrypt = { module = "org.mindrot:jbcrypt", version.ref = "bcrypt" }
 docker-java-core = { module = "com.github.docker-java:docker-java-core", version.ref = "dockerJava" }
 docker-java-transport = { module = "com.github.docker-java:docker-java-transport-httpclient5", version.ref = "dockerJava" }
+testcontainers-core = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
+testcontainers-mongodb = { module = "org.testcontainers:testcontainers-mongodb", version.ref = "testcontainers" }
 
 [bundles]
 ktor-server = ["ktor-server-core", "ktor-server-netty", "ktor-server-content-negotiation", "ktor-server-call-logging", "ktor-server-status-pages", "ktor-server-auth", "ktor-server-auth-jwt", "ktor-server-cors", "ktor-server-request-validation", "ktor-server-metrics-micrometer", "ktor-serialization-kotlinx-json", "ktor-server-websockets"]

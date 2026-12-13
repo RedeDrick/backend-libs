@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CyclomaticComplexMethod:MongoPublicNumericIdAllocator.kt:MongoPublicNumericIdAllocator$suspend fun allocate: String</ID>
+    <ID>MagicNumber:MongoPublicNumericIdAllocator.kt:MongoPublicNumericIdAllocator$11000</ID>
+    <ID>MagicNumber:MongoPublicNumericIdAllocator.kt:MongoPublicNumericIdAllocator$6</ID>
+    <ID>MagicNumber:MongoPublicNumericIdAllocator.kt:MongoPublicNumericIdAllocator$64</ID>
+    <ID>MagicNumber:MongoPublicNumericIdMigration.kt:MongoPublicNumericIdMigration$10_000</ID>
+    <ID>MagicNumber:MongoPublicNumericIdMigration.kt:MongoPublicNumericIdMigration$11000</ID>
+    <ID>MagicNumber:PublicNumericId.kt:PublicNumericId$6</ID>
+    <ID>MatchingDeclarationName:MongoIndexes.kt:IndexReconciliationMode</ID>
+    <ID>ReturnCount:MongoPublicNumericIdAllocator.kt:MongoPublicNumericIdAllocator$suspend fun allocate: String</ID>
+    <ID>TooGenericExceptionCaught:MongoTransactionRunner.kt:MongoTransactionRunner$error: Throwable</ID>
+  </CurrentIssues>
+</SmellBaseline>

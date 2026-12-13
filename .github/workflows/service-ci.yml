@@ -1,0 +1,90 @@
+# Reusable PR/push gate for every Rede Valey backend repository.
+# Runs `gradle build`: compile, unit tests, Testcontainers integration tests
+# (Docker is available on ubuntu-24.04 runners), detekt and the Kover coverage floor.
+# Callers pin this file by commit SHA:
+#   uses: RedeDrick/backend-libs/.github/workflows/service-ci.yml@<sha>
+name: Service CI
+on:
+  workflow_call:
+    inputs:
+      gradle-version:
+        type: string
+        default: '9.7.1'
+      java-version:
+        type: string
+        default: '25'
+      gradle-tasks:
+        type: string
+        default: build
+permissions:
+  contents: read
+  packages: read
+jobs:
+  verify:
+    name: build, tests, detekt, coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: ${{ inputs.gradle-version }}
+          # Only default-branch builds write the cache; PRs read it, so a PR cannot poison it.
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Build and verify
+        env:
+          # Read-only access to com.redevaley.libs in GitHub Packages.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GRADLE_TASKS: ${{ inputs.gradle-tasks }}
+        run: |
+          set -euo pipefail
+          read -ra tasks <<< "$GRADLE_TASKS"
+          gradle --no-daemon --continue "${tasks[@]}"
+      - name: Summarize tests and coverage
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          {
+            echo '### Tests'
+            echo '| suite | tests | failures | errors | skipped |'
+            echo '|---|---|---|---|---|'
+            find . -path '*/build/test-results/*' -name 'TEST-*.xml' -print0 | xargs -0 -r awk '
+              /<testsuite / {
+                match($0, /tests="[0-9]+"/); t=substr($0, RSTART+7, RLENGTH-8)
+                match($0, /failures="[0-9]+"/); f=substr($0, RSTART+10, RLENGTH-11)
+                match($0, /errors="[0-9]+"/); e=substr($0, RSTART+8, RLENGTH-9)
+                match($0, /skipped="[0-9]+"/); s=substr($0, RSTART+9, RLENGTH-10)
+                split(FILENAME, p, "/build/test-results/"); split(p[2], q, "/")
+                key=p[1] " " q[1]; T[key]+=t; F[key]+=f; E[key]+=e; S[key]+=s
+              }
+              END { for (k in T) printf "| %s | %d | %d | %d | %d |\n", k, T[k], F[k], E[k], S[k] }' | sort
+            echo
+            echo '### Line coverage (Kover)'
+            echo '| module | covered / total | % |'
+            echo '|---|---|---|'
+            find . -path '*/build/reports/kover/report.xml' -print0 | while IFS= read -r -d '' report; do
+              line=$(tail -n 8 "$report" | grep -oE 'type="LINE" missed="[0-9]+" covered="[0-9]+"' || true)
+              [[ -n "$line" ]] || continue
+              missed=$(echo "$line" | sed -E 's/.*missed="([0-9]+)".*/\1/')
+              covered=$(echo "$line" | sed -E 's/.*covered="([0-9]+)".*/\1/')
+              total=$((missed + covered))
+              module=${report%/build/reports/kover/report.xml}
+              awk -v m="${module#./}" -v c="$covered" -v t="$total" 'BEGIN { printf "| %s | %d / %d | %.1f |\n", (m == "." ? "(root)" : m), c, t, (t ? 100 * c / t : 0) }'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            **/build/reports/
+            **/build/test-results/
+          retention-days: 7

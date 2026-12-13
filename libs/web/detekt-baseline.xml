@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>LoopWithTooManyJumpStatements:RequestBodyLimit.kt:while</ID>
+    <ID>TopLevelPropertyNaming:RequestId.kt:const val CorrelationIdHeader = "X-Correlation-ID"</ID>
+    <ID>TopLevelPropertyNaming:RequestId.kt:const val RequestIdHeader = "X-Request-ID"</ID>
+  </CurrentIssues>
+</SmellBaseline>

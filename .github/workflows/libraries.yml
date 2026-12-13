@@ -17,7 +17,15 @@ concurrency:
   group: shared-libraries
   cancel-in-progress: false
 jobs:
+  verify:
+    if: github.ref == 'refs/heads/master'
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/service-ci.yml
   publish:
+    # Libraries are only published after the full gate (tests, integration, detekt, coverage) passed.
+    needs: verify
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
