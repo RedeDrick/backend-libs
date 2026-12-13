@@ -107,6 +107,13 @@ class OpenApiContractTest {
     }
 
     @Test
+    fun `only probes may skip 4xx responses and answer 503 with their own body`() {
+        val violations = OpenApiContract.parse(sample.text.replace("      x-valey-probe: Liveness answers its own body.\n", "")).lint()
+        assertTrue(violations.any { "GET /health: at least one 4xx response is required" in it }, violations.toString())
+        assertTrue(violations.any { "GET /health: response 503 must use the ApiError schema" in it }, violations.toString())
+    }
+
+    @Test
     fun `public operations must say why`() {
         val violations = OpenApiContract.parse(sample.text.replace("      x-valey-public: Liveness probe used by Docker and the Gateway.\n", "")).lint()
         assertTrue(violations.any { "GET /health: public operation needs x-valey-public" in it }, violations.toString())

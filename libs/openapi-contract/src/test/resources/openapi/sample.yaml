@@ -13,6 +13,7 @@ paths:
       security: []
       x-valey-public: Liveness probe used by Docker and the Gateway.
       x-valey-unversioned: Operational endpoint shared by every service.
+      x-valey-probe: Liveness answers its own body.
       responses:
         '200':
           description: Alive
@@ -25,7 +26,12 @@ paths:
                 required: [status]
                 properties:
                   status: { type: string }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '503':
+          description: Down
+          content:
+            application/json:
+              schema:
+                type: object
   /v1/items:
     get:
       operationId: listItems

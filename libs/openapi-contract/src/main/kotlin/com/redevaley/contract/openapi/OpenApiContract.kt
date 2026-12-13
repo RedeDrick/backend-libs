@@ -182,8 +182,10 @@ internal class OpenApiStandard(private val model: OpenAPI) {
         if (responses.keys.none { it.startsWith("2") || it.startsWith("3") || it == "101" }) {
             violations += "$where: at least one success response is required"
         }
-        if (responses.keys.none { it.startsWith("4") }) violations += "$where: at least one 4xx response is required"
-        responses.filterKeys { it.startsWith("4") || it.startsWith("5") }.forEach { (status, response) ->
+        // Liveness/readiness probes answer their own body on 503 and take no input.
+        val probe = !operation.extension(PROBE).isNullOrBlank()
+        if (!probe && responses.keys.none { it.startsWith("4") }) violations += "$where: at least one 4xx response is required"
+        responses.filterKeys { it.startsWith("4") || it.startsWith("5") && !(probe && it == "503") }.forEach { (status, response) ->
             if (!response.isApiError(model)) violations += "$where: response $status must use the ApiError schema"
         }
     }
@@ -213,6 +215,7 @@ internal class OpenApiStandard(private val model: OpenAPI) {
         const val UNVERSIONED = "x-valey-unversioned"
         const val PUBLIC = "x-valey-public"
         const val IDEMPOTENCY = "x-valey-idempotency"
+        const val PROBE = "x-valey-probe"
         // PUT and DELETE are idempotent by HTTP semantics; POST and PATCH must say how retries are safe.
         val MUTATING = setOf(PathItem.HttpMethod.POST, PathItem.HttpMethod.PATCH)
         val PAGINATION_PARAMETERS = setOf("limit", "size", "pageSize", "page", "offset")
