@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           read -ra tasks <<< "$GRADLE_TASKS"
-          gradle --no-daemon --continue "${tasks[@]}"
+          gradle --no-daemon --stacktrace --continue "${tasks[@]}"
       - name: Summarize tests and coverage
         if: always()
         shell: bash

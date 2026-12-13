@@ -40,6 +40,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: '9.7.1'
+          # Release artifacts are built from a clean Gradle home: no restored cache can
+          # leak into a published library (and a stale cache broke this job, see Q-04).
+          cache-disabled: true
       - name: Publish immutable library versions
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -47,5 +50,5 @@ jobs:
         run: |
           set -euo pipefail
           version="0.1.0-libs.${GITHUB_SHA}"
-          gradle --no-daemon -PbuildChannel=production -PversionBase="$version" :libs:core:publishProduction :libs:contracts:publishProduction :libs:database:publishProduction :libs:redis:publishProduction :libs:security:publishProduction :libs:observability:publishProduction :libs:web:publishProduction
+          gradle --no-daemon --stacktrace -PbuildChannel=production -PversionBase="$version" :libs:core:publishProduction :libs:contracts:publishProduction :libs:database:publishProduction :libs:redis:publishProduction :libs:security:publishProduction :libs:observability:publishProduction :libs:web:publishProduction
           echo "Shared libraries version: $version" >> "$GITHUB_STEP_SUMMARY"
