@@ -25,6 +25,7 @@ class SerializerSchemasTest {
         val maybe: Child? = null,
         val note: String? = null,
         val withDefault: String = "x",
+        val free: kotlinx.serialization.json.JsonElement? = null,
     )
 
     @Test
@@ -40,6 +41,7 @@ class SerializerSchemasTest {
         assertEquals(mapOf("\$ref" to "#/components/schemas/Child"), properties["child"])
         assertEquals(mapOf("nullable" to true, "allOf" to listOf(mapOf("\$ref" to "#/components/schemas/Child"))), properties["maybe"])
         assertEquals(mapOf("type" to "string", "nullable" to true), properties["note"])
+        assertEquals(mapOf("nullable" to true), properties["free"])
         assertTrue("Child:" in SerializerSchemas.yaml(Parent.serializer()))
     }
 
