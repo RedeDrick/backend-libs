@@ -1,0 +1,285 @@
+# Reusable image publisher for every Rede Valey backend service.
+#
+# Order matters and is the supply-chain contract the `deploy` repository relies on:
+#   1. build the shadow jar and push the image by commit tag (no mutable tags);
+#   2. scan THAT digest with Trivy (the bytes that will run, not a local rebuild);
+#   3. sign the digest with cosign keyless (GitHub OIDC -> Fulcio -> Rekor);
+#   4. verify the signature with the same policy the deploy CI and agent use;
+#   5. open/update the bot PR that pins the digest in `deploy/staging/manifest.yaml`.
+# A digest that fails the scan is pushed but never signed nor proposed, so the deploy
+# validation refuses it.
+#
+# The caller must run the service CI gate first and grant id-token: write:
+#   jobs:
+#     verify:
+#       uses: RedeDrick/backend-libs/.github/workflows/service-ci.yml@<sha>
+#     publish:
+#       needs: verify
+#       permissions: { contents: read, packages: write, id-token: write }
+#       uses: RedeDrick/backend-libs/.github/workflows/service-image.yml@<sha>
+#       with: { image: ghcr.io/rededrick/backend-users, manifest-key: api-users }
+#       secrets:
+#         deploy-bot-client-id: ${{ secrets.DEPLOY_BOT_CLIENT_ID }}
+#         deploy-bot-private-key: ${{ secrets.DEPLOY_BOT_PRIVATE_KEY }}
+name: Service image
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Registry path without tag, e.g. ghcr.io/rededrick/backend-users
+        type: string
+        required: true
+      manifest-key:
+        description: Key under stacks.backend.images in the deploy manifest, e.g. api-users
+        type: string
+        required: true
+      dockerfile:
+        type: string
+        default: Dockerfile.ci
+      deploy-environment:
+        description: Deploy folder that receives the bot PR. Production is never automatic.
+        type: string
+        default: staging
+      gradle-version:
+        type: string
+        default: '9.7.1'
+      java-version:
+        type: string
+        default: '25'
+    secrets:
+      deploy-bot-client-id:
+        description: GitHub App with contents+pull-requests write on RedeDrick/deploy only.
+        required: false
+      deploy-bot-private-key:
+        required: false
+    outputs:
+      image:
+        description: Pinned reference, <image>@sha256:<digest>
+        value: ${{ jobs.publish.outputs.ref }}
+permissions:
+  contents: read
+jobs:
+  publish:
+    name: build, scan, sign
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      ref: ${{ steps.pin.outputs.ref }}
+    steps:
+      - name: Refuse invalid inputs
+        env:
+          IMAGE: ${{ inputs.image }}
+          KEY: ${{ inputs.manifest-key }}
+          TARGET: ${{ inputs.deploy-environment }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" =~ ^ghcr\.io/rededrick/backend-[a-z0-9-]+$ ]] || { echo "::error::image fora do padrão: $IMAGE"; exit 1; }
+          [[ "$KEY" =~ ^api-[a-z0-9-]+$ ]] || { echo "::error::manifest-key fora do padrão: $KEY"; exit 1; }
+          [[ "$TARGET" == staging ]] || { echo "::error::só staging recebe PR automático; production é promoção manual"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve build metadata
+        id: metadata
+        env:
+          IMAGE: ${{ inputs.image }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          # Only immutable-by-convention tags: the commit SHA, plus the semver of a
+          # release tag. No :latest / :development; deploy pins digests anyway.
+          tags="$IMAGE:sha-$GITHUB_SHA"
+          if [[ "$REF_TYPE" == tag ]]; then
+            version="${REF_NAME#v}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]
+            channel=production
+            tags+=$'\n'"$IMAGE:$version"
+          else
+            version=$(awk -F= '$1 == "versionBase" { print $2; exit }' gradle.properties)
+            version=${version:-0.1.0}
+            channel=development
+          fi
+          {
+            echo "build_time=$build_time"
+            echo "channel=$channel"
+            echo "version=$version"
+            echo 'tags<<EOF'
+            printf '%s\n' "$tags"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: ${{ inputs.gradle-version }}
+      - name: Build service
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_DIRTY: 'false'
+          BUILD_TIME: ${{ steps.metadata.outputs.build_time }}
+          CHANNEL: ${{ steps.metadata.outputs.channel }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: gradle --no-daemon "-PbuildChannel=$CHANNEL" "-PversionBase=$VERSION" shadowJar
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish image
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: ${{ inputs.dockerfile }}
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+            com.redevaley.build.channel=${{ steps.metadata.outputs.channel }}
+      - name: Pin digest
+        id: pin
+        env:
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::digest inválido: $DIGEST"; exit 1; }
+          echo "ref=$IMAGE@$DIGEST" >> "$GITHUB_OUTPUT"
+      - name: Scan published digest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.pin.outputs.ref }}
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign digest (keyless)
+        env:
+          REF: ${{ steps.pin.outputs.ref }}
+        run: cosign sign --yes "$REF"
+      - name: Verify signature with the deploy policy
+        env:
+          REF: ${{ steps.pin.outputs.ref }}
+        run: |
+          set -euo pipefail
+          # Same identity the deploy repository requires (deploy/policy/signers.yaml).
+          cosign verify "$REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/RedeDrick/backend-libs/\.github/workflows/service-image\.yml@' \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
+          echo "assinatura verificada: $REF"
+      - name: Record image
+        env:
+          REF: ${{ steps.pin.outputs.ref }}
+        run: |
+          {
+            echo "### Imagem publicada e assinada"
+            echo '```'
+            echo "$REF"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  propose:
+    name: PR no deploy (${{ inputs.deploy-environment }})
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Check bot credentials
+        id: creds
+        env:
+          CLIENT_ID: ${{ secrets.deploy-bot-client-id }}
+          APP_KEY: ${{ secrets.deploy-bot-private-key }}
+        run: |
+          if [[ -n "$CLIENT_ID" && -n "$APP_KEY" ]]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::DEPLOY_BOT_CLIENT_ID/DEPLOY_BOT_PRIVATE_KEY ausentes: imagem assinada, mas sem PR no deploy."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Token for RedeDrick/deploy only
+        id: token
+        if: steps.creds.outputs.ok == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.deploy-bot-client-id }}
+          private-key: ${{ secrets.deploy-bot-private-key }}
+          owner: RedeDrick
+          repositories: deploy
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          repository: RedeDrick/deploy
+          token: ${{ steps.token.outputs.token }}
+          path: deploy
+      - name: Open or update the bot PR
+        if: steps.creds.outputs.ok == 'true'
+        working-directory: deploy
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TARGET: ${{ inputs.deploy-environment }}
+          KEY: ${{ inputs.manifest-key }}
+          REF: ${{ needs.publish.outputs.ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # The deploy repository owns its format: it edits its own manifest.
+          rc=0; scripts/bump-image.sh "$TARGET" "$KEY" "$REF" || rc=$?
+          case "$rc" in
+            0) ;;
+            10) echo "::notice::$TARGET já fixa $REF; nada a propor"; exit 0 ;;
+            11) echo "::warning::$TARGET/manifest.yaml ainda é snapshot-pending; PR não aberto. Digest: $REF"; exit 0 ;;
+            *) exit "$rc" ;;
+          esac
+          base=$(git rev-parse --abbrev-ref HEAD)
+          branch="bot/$TARGET/$KEY"
+          title="chore($TARGET): $KEY @ ${REF##*@sha256:}"
+          title="${title:0:80}"
+          git switch -C "$branch"
+          git -c user.name='valey-deploy-bot[bot]' -c user.email='valey-deploy-bot[bot]@users.noreply.github.com' \
+            commit -qam "$title" -m "Fonte: $GITHUB_REPOSITORY@$GITHUB_SHA" -m "Run: $RUN_URL"
+          # Bot-owned branch: always one PR per service, pointing at the newest digest.
+          git push -f origin "$branch"
+          body=$(cat <<EOF
+          Atualiza \`$TARGET/manifest.yaml\` → \`stacks.backend.images.$KEY\`.
+
+          - Imagem: \`$REF\`
+          - Fonte: $GITHUB_REPOSITORY@$GITHUB_SHA
+          - Build, scan e assinatura: $RUN_URL
+
+          Gerado pelo \`service-image.yml\` do backend-libs. O \`validate\` deste PR
+          confere digest e assinatura cosign. Production só por promoção manual.
+          EOF
+          )
+          existing=$(gh api "repos/RedeDrick/deploy/pulls?head=RedeDrick:$branch&state=open" --jq '.[0].number // empty')
+          if [[ -n "$existing" ]]; then
+            gh api -X PATCH "repos/RedeDrick/deploy/pulls/$existing" -f title="$title" -f body="$body" > /dev/null
+            echo "PR #$existing atualizado" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            n=$(gh api repos/RedeDrick/deploy/pulls -f title="$title" -f head="$branch" -f base="$base" -f body="$body" --jq .number)
+            echo "PR #$n aberto" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
