@@ -161,6 +161,10 @@ jobs:
               break
             fi
           done
+          # download-artifact v5 extracts directly to path when just one artifact matches.
+          if [[ -z "$artifact" && -f "$ARTIFACT_ROOT/$IMAGE_JAR" ]]; then
+            artifact="$ARTIFACT_ROOT"
+          fi
           [[ -n "$artifact" ]] || { echo "::error::validated JAR artifact was not found in this run"; exit 1; }
           (cd "$artifact" && sha256sum -- "$IMAGE_JAR" | cmp -s - image-jar.sha256) || {
             echo "::error::validated JAR checksum did not match"
