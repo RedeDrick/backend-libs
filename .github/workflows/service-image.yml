@@ -40,6 +40,14 @@ on:
         description: Optional JAR filename uploaded by service-ci.yml in the same workflow run.
         type: string
         default: ''
+      runs-on:
+        description: >-
+          JSON for the job's runs-on. Default is the GitHub-hosted runner. Release/manual image
+          builds pass '["self-hosted","valey-build"]' so they don't spend Actions minutes
+          (deploy#7). Pull-request CI must keep the default: never run untrusted PR code on
+          the self-hosted machine.
+        type: string
+        default: '"ubuntu-24.04"'
       deploy-environment:
         description: Deploy folder that receives the bot PR. Production is never automatic.
         type: string
@@ -66,7 +74,7 @@ jobs:
   publish:
     name: build, scan, sign
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -244,7 +252,7 @@ jobs:
   propose:
     name: PR no deploy (${{ inputs.deploy-environment }})
     needs: publish
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 10
     permissions: {}
     steps:

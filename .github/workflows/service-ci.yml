@@ -1,6 +1,7 @@
 # Reusable PR/push gate for every Rede Valey backend repository.
 # Runs `gradle build`: compile, unit tests, Testcontainers integration tests
-# (Docker is available on ubuntu-24.04 runners), detekt and the Kover coverage floor.
+# (Docker is available on ubuntu-24.04 runners and must be on the self-hosted
+# valey-build runner), detekt and the Kover coverage floor.
 # Callers pin this file by commit SHA:
 #   uses: RedeDrick/backend-libs/.github/workflows/service-ci.yml@<sha>
 name: Service CI
@@ -16,6 +17,14 @@ on:
       gradle-tasks:
         type: string
         default: build
+      runs-on:
+        description: >-
+          JSON for the job's runs-on. Default is the GitHub-hosted runner. Release/manual image
+          builds pass '["self-hosted","valey-build"]' so they don't spend Actions minutes
+          (deploy#7). Pull-request CI must keep the default: never run untrusted PR code on
+          the self-hosted machine.
+        type: string
+        default: '"ubuntu-24.04"'
       image-jar:
         description: Optional shaded JAR filename for reuse by the image workflow in the same run.
         type: string
@@ -26,7 +35,7 @@ permissions:
 jobs:
   verify:
     name: build, tests, detekt, coverage
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
