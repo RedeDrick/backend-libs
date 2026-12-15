@@ -66,7 +66,7 @@ jobs:
   publish:
     name: build, scan, sign
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.VALEY_RUNNER || '["self-hosted","valey-build"]') }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -244,7 +244,7 @@ jobs:
   propose:
     name: PR no deploy (${{ inputs.deploy-environment }})
     needs: publish
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.VALEY_RUNNER || '["self-hosted","valey-build"]') }}
     timeout-minutes: 10
     permissions: {}
     steps:
