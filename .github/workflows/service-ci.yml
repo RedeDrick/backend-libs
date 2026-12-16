@@ -82,7 +82,9 @@ jobs:
           if-no-files-found: error
           # The JAR is an archive already; recompressing it delays publish.
           compression-level: 0
-          retention-days: 7
+          # Só serve ao job de imagem do MESMO run; depois ocupa a cota de artefatos
+          # da org (500 MB no plano free) e trava upload de outros repositórios.
+          retention-days: 1
       - name: Summarize tests and coverage
         if: always()
         shell: bash
