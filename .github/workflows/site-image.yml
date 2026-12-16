@@ -1,0 +1,164 @@
+# Reusable image publisher for services that are not JVM (sites, workers): any Dockerfile.
+#
+# Same supply-chain contract as service-image.yml, with its own signing identity so
+# deploy/policy/signers.yaml can tell them apart (signer "site-image", deploy#6):
+#   1. build the repository's Dockerfile and push by commit tag (no mutable tags);
+#   2. scan THAT digest with Trivy;
+#   3. sign the digest with cosign keyless (GitHub OIDC -> Fulcio -> Rekor);
+#   4. verify the signature with the same policy the deploy CI uses.
+# No bot PR: the first digest of a new service enters deploy/staging by a reviewed PR.
+# A digest that fails the scan is pushed but never signed, so the deploy validation refuses it.
+#
+# Caller (tag push or workflow_dispatch; never pull_request):
+#   jobs:
+#     publish:
+#       permissions: { contents: read, packages: write, id-token: write }
+#       uses: RedeDrick/backend-libs/.github/workflows/site-image.yml@<sha>
+#       with: { image: ghcr.io/rededrick/site }
+name: Site image
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Registry path without tag, e.g. ghcr.io/rededrick/site
+        type: string
+        required: true
+      dockerfile:
+        type: string
+        default: Dockerfile
+      context:
+        type: string
+        default: .
+      runs-on:
+        description: >-
+          JSON for the job's runs-on. Release/manual builds may pass '["self-hosted","valey-build"]'
+          (deploy#7). This workflow refuses pull_request events, so PR code never reaches the runner.
+        type: string
+        default: '"ubuntu-24.04"'
+    outputs:
+      image:
+        description: Pinned reference, <image>@sha256:<digest>
+        value: ${{ jobs.publish.outputs.ref }}
+permissions:
+  contents: read
+jobs:
+  publish:
+    name: build, scan, sign
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      ref: ${{ steps.pin.outputs.ref }}
+    steps:
+      - name: Refuse invalid inputs
+        env:
+          IMAGE: ${{ inputs.image }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          CONTEXT: ${{ inputs.context }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" =~ ^ghcr\.io/rededrick/[a-z0-9][a-z0-9._-]{0,99}$ ]] || { echo "::error::image fora do GHCR da org: $IMAGE"; exit 1; }
+          # JVM services keep their own pipeline and identity (service-image.yml).
+          [[ ! "$IMAGE" =~ ^ghcr\.io/rededrick/backend- ]] || { echo "::error::backend-* publica por service-image.yml"; exit 1; }
+          for p in "$DOCKERFILE" "$CONTEXT"; do
+            [[ "$p" =~ ^[A-Za-z0-9._/-]{1,200}$ && "$p" != /* && "$p" != *..* ]] || { echo "::error::caminho inválido: $p"; exit 1; }
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve build metadata
+        id: metadata
+        env:
+          IMAGE: ${{ inputs.image }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tags="$IMAGE:sha-$GITHUB_SHA"
+          version="sha-${GITHUB_SHA:0:12}"
+          if [[ "$REF_TYPE" == tag ]]; then
+            v="${REF_NAME#v}"
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag fora de semver: $REF_NAME"; exit 1; }
+            version="$v"
+            tags+=$'\n'"$IMAGE:$v"
+          fi
+          {
+            echo "version=$version"
+            echo 'tags<<EOF'
+            printf '%s\n' "$tags"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish image
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
+      - name: Pin digest
+        id: pin
+        env:
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::digest inválido: $DIGEST"; exit 1; }
+          echo "ref=$IMAGE@$DIGEST" >> "$GITHUB_OUTPUT"
+      - name: Scan published digest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.pin.outputs.ref }}
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign digest (keyless)
+        env:
+          REF: ${{ steps.pin.outputs.ref }}
+        run: cosign sign --yes "$REF"
+      - name: Verify signature with the deploy policy
+        env:
+          REF: ${{ steps.pin.outputs.ref }}
+        run: |
+          set -euo pipefail
+          # Same identity deploy/policy/signers.yaml requires for signer "site-image".
+          cosign verify "$REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/RedeDrick/backend-libs/\.github/workflows/site-image\.yml@' \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
+          echo "assinatura verificada: $REF"
+      - name: Record image
+        env:
+          REF: ${{ steps.pin.outputs.ref }}
+        run: |
+          {
+            echo "### Imagem publicada e assinada"
+            echo '```'
+            echo "$REF"
+            echo '```'
+            echo "Próximo passo: PR em deploy/staging com este digest (deploy/docs/onboarding.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
