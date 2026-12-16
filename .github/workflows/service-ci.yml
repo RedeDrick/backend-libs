@@ -82,7 +82,8 @@ jobs:
           if-no-files-found: error
           # The JAR is an archive already; recompressing it delays publish.
           compression-level: 0
-          retention-days: 7
+          # Only the publish job of this same run reads it; keep storage under the free quota.
+          retention-days: 1
       - name: Summarize tests and coverage
         if: always()
         shell: bash
@@ -124,4 +125,4 @@ jobs:
           path: |
             **/build/reports/
             **/build/test-results/
-          retention-days: 7
+          retention-days: 3
