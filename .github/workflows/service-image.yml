@@ -40,6 +40,12 @@ on:
         description: Optional JAR filename uploaded by service-ci.yml in the same workflow run.
         type: string
         default: ''
+      jar-sha256:
+        description: >-
+          The verify job's jar-sha256 output. Required with image-jar on the org runner, where
+          the JAR is handed off on disk instead of through an Actions artifact.
+        type: string
+        default: ''
       deploy-environment:
         description: Deploy folder that receives the bot PR. Production is never automatic.
         type: string
@@ -137,15 +143,33 @@ jobs:
           CHANNEL: ${{ steps.metadata.outputs.channel }}
           VERSION: ${{ steps.metadata.outputs.version }}
         run: gradle --no-daemon "-PbuildChannel=$CHANNEL" "-PversionBase=$VERSION" shadowJar
+      - name: Take verified service JAR from the runner
+        if: inputs.image-jar != '' && runner.environment == 'self-hosted'
+        env:
+          IMAGE_JAR: ${{ inputs.image-jar }}
+          EXPECTED: ${{ inputs.jar-sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_JAR" =~ ^[a-z][a-z0-9-]*\.jar$ ]]
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || {
+            echo "::error::jar-sha256 is required on the org runner (pass needs.verify.outputs.jar-sha256)"
+            exit 1
+          }
+          dir="${VALEY_HANDOFF_DIR:-$HOME/.cache/valey-ci/jars}/${GITHUB_REPOSITORY//\//_}/$GITHUB_SHA"
+          [[ -f "$dir/$IMAGE_JAR" ]] || { echo "::error::verified JAR not found on the runner: $dir"; exit 1; }
+          actual=$(sha256sum -- "$dir/$IMAGE_JAR" | cut -d' ' -f1)
+          [[ "$actual" == "$EXPECTED" ]] || { echo "::error::validated JAR checksum did not match"; exit 1; }
+          install -D -m 0644 "$dir/$IMAGE_JAR" "build/libs/$IMAGE_JAR"
       - name: Download verified service JAR
-        if: inputs.image-jar != ''
+        if: inputs.image-jar != '' && runner.environment != 'self-hosted'
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           # Re-running only failed jobs can reuse an artifact from an earlier attempt.
           pattern: verified-service-jar-${{ github.sha }}-*
           path: ${{ runner.temp }}/verified-service-jars
       - name: Verify and stage JAR
-        if: inputs.image-jar != ''
+        if: inputs.image-jar != '' && runner.environment != 'self-hosted'
         env:
           IMAGE_JAR: ${{ inputs.image-jar }}
           ARTIFACT_ROOT: ${{ runner.temp }}/verified-service-jars
