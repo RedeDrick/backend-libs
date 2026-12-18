@@ -1,4 +1,4 @@
-# Reusable image pipeline for web sites managed by the Dashboard ("Aplicações").
+# Reusable image pipeline for web sites published from the Dashboard (Catálogo e provisionamento → Publicar site).
 #
 # Any RedeDrick repository with a Dockerfile can call it:
 #   jobs:
@@ -8,16 +8,17 @@
 #       with: { port: 8080, health-path: /healthz }
 #
 # It builds the image on the org runner, starts it with the SAME restrictions the
-# sites executor uses on the edge (UID 10001, read-only root, 384 MiB, no caps,
+# production Compose service uses (UID 10001, read-only root, 384 MiB, no caps,
 # PORT/PUBLIC_URL), checks the health path, scans it with Trivy and, outside pull
 # requests, pushes ghcr.io/rededrick/<repo> by commit tag, signs the digest with
-# cosign keyless and prints the package + digest to paste in the Dashboard.
+# cosign keyless and prints the pinned reference to paste in the Dashboard. The
+# Dashboard opens the PRs and valey-deployer applies them after merge (deploy#13).
 name: Site image
 on:
   workflow_call:
     inputs:
       port:
-        description: Port the site listens on (the executor passes it as PORT).
+        description: Port the site listens on (production passes it as PORT).
         type: number
         default: 8080
       health-path:
@@ -61,12 +62,14 @@ jobs:
         run: |
           set -euo pipefail
           name=$(tr '[:upper:]' '[:lower:]' <<< "$REPO")
-          # Same rules as the sites executor (infrastructure/applications/agent.py).
+          # Same rules as the provisioning planner (backend-orchestrator ProvisioningPlanner).
           [[ "$name" =~ ^[a-z][a-z0-9-]{1,62}$ ]] || { echo "::error::nome de repositório inválido para pacote GHCR: $name"; exit 1; }
           case "$name" in backend-*|minecraft*|dashboard*|valey-*)
             echo "::error::'$name' é reservado para imagens da plataforma; renomeie o repositório (ex.: site-$name)"; exit 1;;
           esac
-          [[ "$PORT" =~ ^[0-9]+$ ]] && (( PORT >= 1024 && PORT <= 65535 )) || { echo "::error::porta deve estar entre 1024 e 65535"; exit 1; }
+          if ! [[ "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1024 || PORT > 65535 )); then
+            echo "::error::porta deve estar entre 1024 e 65535"; exit 1
+          fi
           [[ "$HEALTH" =~ ^/[a-zA-Z0-9_/-]{0,120}$ && "$HEALTH" != *//* ]] || { echo "::error::health-path inválido: $HEALTH"; exit 1; }
           {
             echo "package=ghcr.io/rededrick/$name"
@@ -87,7 +90,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-      - name: Smoke test with the edge restrictions
+      - name: Smoke test with the production restrictions
         env:
           IMAGE: ${{ steps.meta.outputs.local }}
           PORT: ${{ inputs.port }}
@@ -157,7 +160,7 @@ jobs:
           HEALTH: ${{ inputs.health-path }}
         run: |
           {
-            echo "### Imagem pronta para o Dashboard → Aplicações"
+            echo "### Imagem pronta para o Dashboard → Publicar site"
             echo
             echo "| campo | valor |"
             echo "|---|---|"
@@ -166,7 +169,7 @@ jobs:
             echo "| Caminho de saúde | \`$HEALTH\` |"
             echo "| Digest | \`$DIGEST\` |"
             echo
-            echo "Cadastre o site uma vez (identificador vira \`<id>.redevaley.com\`) e publique este digest."
+            echo "Cole no campo Imagem: \`$PACKAGE@$DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Clean local image
         if: always()
