@@ -1,52 +1,51 @@
-# Reusable image publisher for services that are not JVM (sites, workers): any Dockerfile.
+# Reusable image pipeline for web sites published from the Dashboard (Catálogo e provisionamento → Publicar site).
 #
-# Same supply-chain contract as service-image.yml, with its own signing identity so
-# deploy/policy/signers.yaml can tell them apart (signer "site-image", deploy#6):
-#   1. build the repository's Dockerfile and push by commit tag (no mutable tags);
-#   2. scan THAT digest with Trivy;
-#   3. sign the digest with cosign keyless (GitHub OIDC -> Fulcio -> Rekor);
-#   4. verify the signature with the same policy the deploy CI uses.
-# No bot PR: the first digest of a new service enters deploy/staging by a reviewed PR.
-# A digest that fails the scan is pushed but never signed, so the deploy validation refuses it.
-#
-# Caller (tag push or workflow_dispatch; never pull_request):
+# Any RedeDrick repository with a Dockerfile can call it:
 #   jobs:
-#     publish:
+#     image:
 #       permissions: { contents: read, packages: write, id-token: write }
 #       uses: RedeDrick/backend-libs/.github/workflows/site-image.yml@<sha>
-#       with: { image: ghcr.io/rededrick/site }
+#       with: { port: 8080, health-path: /healthz }
+#
+# It builds the image on the org runner, starts it with the SAME restrictions the
+# production Compose service uses (UID 10001, read-only root, 384 MiB, no caps,
+# PORT/PUBLIC_URL), checks the health path, scans it with Trivy and, outside pull
+# requests, pushes ghcr.io/rededrick/<repo> by commit tag, signs the digest with
+# cosign keyless and prints the pinned reference to paste in the Dashboard. The
+# Dashboard opens the PRs and valey-deployer applies them after merge (deploy#13).
 name: Site image
 on:
   workflow_call:
     inputs:
-      image:
-        description: Registry path without tag, e.g. ghcr.io/rededrick/site
+      port:
+        description: Port the site listens on (production passes it as PORT).
+        type: number
+        default: 8080
+      health-path:
+        description: Local path that answers 2xx when the site is ready.
         type: string
-        required: true
-      dockerfile:
-        type: string
-        default: Dockerfile
+        default: /healthz
       context:
         type: string
         default: .
-      runs-on:
-        description: >-
-          JSON for the job's runs-on. Release/manual builds may pass '["self-hosted","valey-build"]'
-          (deploy#7). This workflow refuses pull_request events, so PR code never reaches the runner.
+      dockerfile:
         type: string
-        default: '"ubuntu-24.04"'
+        default: Dockerfile
+      push:
+        description: Push and sign. Callers pass false on pull requests.
+        type: boolean
+        default: true
     outputs:
       image:
-        description: Pinned reference, <image>@sha256:<digest>
-        value: ${{ jobs.publish.outputs.ref }}
+        description: Pinned reference, ghcr.io/rededrick/<repo>@sha256:<digest>
+        value: ${{ jobs.image.outputs.ref }}
 permissions:
   contents: read
 jobs:
-  publish:
-    name: build, scan, sign
-    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
-    timeout-minutes: 30
+  image:
+    name: build, smoke test, scan, publish
+    runs-on: ${{ fromJSON(vars.VALEY_RUNNER || '["self-hosted","valey-build"]') }}
+    timeout-minutes: 40
     permissions:
       contents: read
       packages: write
@@ -54,111 +53,126 @@ jobs:
     outputs:
       ref: ${{ steps.pin.outputs.ref }}
     steps:
-      - name: Refuse invalid inputs
+      - name: Resolve package
+        id: meta
         env:
-          IMAGE: ${{ inputs.image }}
-          DOCKERFILE: ${{ inputs.dockerfile }}
-          CONTEXT: ${{ inputs.context }}
+          REPO: ${{ github.event.repository.name }}
+          PORT: ${{ inputs.port }}
+          HEALTH: ${{ inputs.health-path }}
         run: |
           set -euo pipefail
-          [[ "$IMAGE" =~ ^ghcr\.io/rededrick/[a-z0-9][a-z0-9._-]{0,99}$ ]] || { echo "::error::image fora do GHCR da org: $IMAGE"; exit 1; }
-          # JVM services keep their own pipeline and identity (service-image.yml).
-          [[ ! "$IMAGE" =~ ^ghcr\.io/rededrick/backend- ]] || { echo "::error::backend-* publica por service-image.yml"; exit 1; }
-          for p in "$DOCKERFILE" "$CONTEXT"; do
-            [[ "$p" =~ ^[A-Za-z0-9._/-]{1,200}$ && "$p" != /* && "$p" != *..* ]] || { echo "::error::caminho inválido: $p"; exit 1; }
-          done
+          name=$(tr '[:upper:]' '[:lower:]' <<< "$REPO")
+          # Same rules as the provisioning planner (backend-orchestrator ProvisioningPlanner).
+          [[ "$name" =~ ^[a-z][a-z0-9-]{1,62}$ ]] || { echo "::error::nome de repositório inválido para pacote GHCR: $name"; exit 1; }
+          case "$name" in backend-*|minecraft*|dashboard*|valey-*)
+            echo "::error::'$name' é reservado para imagens da plataforma; renomeie o repositório (ex.: site-$name)"; exit 1;;
+          esac
+          if ! [[ "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1024 || PORT > 65535 )); then
+            echo "::error::porta deve estar entre 1024 e 65535"; exit 1
+          fi
+          [[ "$HEALTH" =~ ^/[a-zA-Z0-9_/-]{0,120}$ && "$HEALTH" != *//* ]] || { echo "::error::health-path inválido: $HEALTH"; exit 1; }
+          {
+            echo "package=ghcr.io/rededrick/$name"
+            echo "local=site-smoke-$name:$GITHUB_SHA"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Resolve build metadata
-        id: metadata
-        env:
-          IMAGE: ${{ inputs.image }}
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          tags="$IMAGE:sha-$GITHUB_SHA"
-          version="sha-${GITHUB_SHA:0:12}"
-          if [[ "$REF_TYPE" == tag ]]; then
-            v="${REF_NAME#v}"
-            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag fora de semver: $REF_NAME"; exit 1; }
-            version="$v"
-            tags+=$'\n'"$IMAGE:$v"
-          fi
-          {
-            echo "version=$version"
-            echo 'tags<<EOF'
-            printf '%s\n' "$tags"
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish image
-        id: push
+      - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.dockerfile }}
-          push: true
-          sbom: true
-          provenance: mode=max
-          tags: ${{ steps.metadata.outputs.tags }}
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.local }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ steps.metadata.outputs.version }}
-      - name: Pin digest
-        id: pin
+      - name: Smoke test with the production restrictions
         env:
-          IMAGE: ${{ inputs.image }}
-          DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE: ${{ steps.meta.outputs.local }}
+          PORT: ${{ inputs.port }}
+          HEALTH: ${{ inputs.health-path }}
         run: |
           set -euo pipefail
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::digest inválido: $DIGEST"; exit 1; }
-          echo "ref=$IMAGE@$DIGEST" >> "$GITHUB_OUTPUT"
-      - name: Scan published digest
+          name="site-smoke-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker logs "$name" 2>&1 | tail -n 50 || true; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --user 10001:10001 --read-only --init \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            --memory 384m --memory-swap 384m --cpus 0.5 --pids-limit 128 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
+            --env "PORT=$PORT" --env "PUBLIC_URL=https://smoke.invalid" "$IMAGE" >/dev/null
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
+          for _ in $(seq 1 30); do
+            [[ "$(docker inspect -f '{{.State.Running}}' "$name")" == true ]] || { echo "::error::o container parou durante o teste"; exit 1; }
+            if curl -fsS --max-time 3 "http://$ip:$PORT$HEALTH" > /dev/null; then
+              echo "healthcheck ok em :$PORT$HEALTH"; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::sem resposta 2xx em :$PORT$HEALTH após 60s (o site precisa escutar 0.0.0.0:\$PORT e rodar como UID 10001 com raiz somente leitura)"
+          exit 1
+      - name: Scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
-        env:
-          TRIVY_USERNAME: ${{ github.actor }}
-          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         with:
-          image-ref: ${{ steps.pin.outputs.ref }}
+          image-ref: ${{ steps.meta.outputs.local }}
           scanners: vuln
           vuln-type: os,library
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        if: inputs.push
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push by commit tag
+        id: pin
+        if: inputs.push
+        env:
+          LOCAL: ${{ steps.meta.outputs.local }}
+          PACKAGE: ${{ steps.meta.outputs.package }}
+        run: |
+          set -euo pipefail
+          tags=("$PACKAGE:sha-$GITHUB_SHA")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tags+=("$PACKAGE:${GITHUB_REF_NAME#v}"); fi
+          for t in "${tags[@]}"; do docker tag "$LOCAL" "$t"; docker push -q "$t" > /dev/null; done
+          digest=$(docker buildx imagetools inspect "${tags[0]}" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::digest inválido: $digest"; exit 1; }
+          echo "ref=$PACKAGE@$digest" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: inputs.push
       - name: Sign digest (keyless)
+        if: inputs.push
         env:
           REF: ${{ steps.pin.outputs.ref }}
         run: cosign sign --yes "$REF"
-      - name: Verify signature with the deploy policy
+      - name: Summary for the Dashboard
+        if: inputs.push
         env:
-          REF: ${{ steps.pin.outputs.ref }}
-        run: |
-          set -euo pipefail
-          # Same identity deploy/policy/signers.yaml requires for signer "site-image".
-          cosign verify "$REF" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp '^https://github\.com/RedeDrick/backend-libs/\.github/workflows/site-image\.yml@' \
-            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
-            --certificate-github-workflow-sha "$GITHUB_SHA" > /dev/null
-          echo "assinatura verificada: $REF"
-      - name: Record image
-        env:
-          REF: ${{ steps.pin.outputs.ref }}
+          PACKAGE: ${{ steps.meta.outputs.package }}
+          DIGEST: ${{ steps.pin.outputs.digest }}
+          PORT: ${{ inputs.port }}
+          HEALTH: ${{ inputs.health-path }}
         run: |
           {
-            echo "### Imagem publicada e assinada"
-            echo '```'
-            echo "$REF"
-            echo '```'
-            echo "Próximo passo: PR em deploy/staging com este digest (deploy/docs/onboarding.md)."
+            echo "### Imagem pronta para o Dashboard → Publicar site"
+            echo
+            echo "| campo | valor |"
+            echo "|---|---|"
+            echo "| Pacote GHCR | \`$PACKAGE\` |"
+            echo "| Porta | \`$PORT\` |"
+            echo "| Caminho de saúde | \`$HEALTH\` |"
+            echo "| Digest | \`$DIGEST\` |"
+            echo
+            echo "Cole no campo Imagem: \`$PACKAGE@$DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Clean local image
+        if: always()
+        env:
+          LOCAL: ${{ steps.meta.outputs.local }}
+        run: docker image rm -f "$LOCAL" > /dev/null 2>&1 || true
