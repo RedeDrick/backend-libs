@@ -33,7 +33,9 @@ permissions:
 jobs:
   verify:
     name: build, tests, detekt, coverage
-    runs-on: ${{ fromJSON(vars.VALEY_RUNNER || '["self-hosted","valey-build"]') }}
+    # A public repository accepts pull requests from forks, whose code must never run on our own
+    # machine: only private callers may use the self-hosted runner.
+    runs-on: ${{ fromJSON(!github.event.repository.private && '["ubuntu-24.04"]' || vars.VALEY_RUNNER || '["self-hosted","valey-build"]') }}
     timeout-minutes: 30
     outputs:
       jar-sha256: ${{ steps.handoff.outputs.sha256 }}
