@@ -8,7 +8,7 @@ dependencies {
     api(project(":libs:contracts"))
     implementation(project(":libs:core"))
     implementation(project(":libs:security"))
-    runtimeOnly(libs.logback.classic)
+    implementation(libs.logback.classic)
     testImplementation("io.ktor:ktor-server-test-host")
     testImplementation(kotlin("test"))
 }

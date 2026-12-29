@@ -147,11 +147,15 @@ components:
     ApiError:
       type: object
       description: Error contract shared by every API (ADR 005).
-      required: [error, message, status, service, version, commit, runtimeInstance, method, path, timestamp, retryable]
+      required: [code, error, message, status, service, version, commit, runtimeInstance, method, path, timestamp, retryable]
       properties:
+        code:
+          type: string
+          pattern: '^VLY-[A-Z0-9_]+-[A-Z0-9_]+$'
+          description: Valey code with the origin and the reason (for example `VLY-USERS-USER_NOT_FOUND`). Also in `X-Valey-Code`.
         error:
           type: string
-          description: Stable machine-readable code (for example `INVALID_REQUEST`).
+          description: The reason alone, without the origin (for example `INVALID_REQUEST`).
         message:
           type: string
           description: Safe human-readable message; never contains secrets or stack traces.
