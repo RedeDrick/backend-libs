@@ -125,12 +125,12 @@ jobs:
             printf '%s\n' "$tags"
             echo EOF
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         if: inputs.image-jar == ''
         with:
           distribution: temurin
           java-version: ${{ inputs.java-version }}
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
         if: inputs.image-jar == ''
         with:
           gradle-version: ${{ inputs.gradle-version }}
@@ -163,7 +163,7 @@ jobs:
           install -D -m 0644 "$dir/$IMAGE_JAR" "build/libs/$IMAGE_JAR"
       - name: Download verified service JAR
         if: inputs.image-jar != '' && runner.environment != 'self-hosted'
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # Re-running only failed jobs can reuse an artifact from an earlier attempt.
           pattern: verified-service-jar-${{ github.sha }}-*
@@ -287,7 +287,7 @@ jobs:
       - name: Token for RedeDrick/deploy only
         id: token
         if: steps.creds.outputs.ok == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ secrets.deploy-bot-client-id }}
           private-key: ${{ secrets.deploy-bot-private-key }}
