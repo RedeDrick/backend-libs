@@ -54,6 +54,18 @@ Biblioteca só de teste (ADR 010 do `backend`). Cada serviço guarda o próprio
 integrationTestImplementation("com.redevaley.libs:openapi-contract:$valeyLibrariesVersion")
 ```
 
+## Códigos de erro (`libs/web`)
+
+Todo erro das APIs tem um código `VLY-<ORIGEM>-<MOTIVO>`, como `VLY-USERS-USER_NOT_FOUND`: a origem é o serviço que
+falhou, o motivo é o código estável dele. O catálogo fica em `backend/docs/errors`.
+
+- `respondApiError(status, "users", "USER_NOT_FOUND", …)` monta o código, põe no campo `code` do corpo e no cabeçalho
+  `X-Valey-Code`, e grava no log os erros 5xx. O campo `error` continua só com o motivo.
+- `valeyStatusFallbacks("users")`, dentro de `install(StatusPages)`, dá código aos erros que o Ktor responde sozinho e
+  sem corpo (rota ou método inexistente, tipo de conteúdo errado).
+- `%vly`, no `logback.xml`, põe o código na frente de todo aviso e erro do log, com a classe como motivo:
+  `[VLY-USERS-SETTINGS_OUTBOX_PUBLISHER]`.
+
 ## Rodando localmente
 
 ```bash
