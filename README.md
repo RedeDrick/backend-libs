@@ -66,6 +66,11 @@ falhou, o motivo é o código estável dele. O catálogo fica em `backend/docs/e
 - `%vly`, no `logback.xml`, põe o código na frente de todo aviso e erro do log, com a classe como motivo:
   `[VLY-USERS-SETTINGS_OUTBOX_PUBLISHER]`.
 
+## Migração de dados (`libs/database`)
+
+Toda mudança em dado guardado é uma `MongoMigration` com versão, aplicada na partida do serviço. Como escrever uma:
+[docs/migracao-de-dados.md](docs/migracao-de-dados.md).
+
 ## Rodando localmente
 
 ```bash
