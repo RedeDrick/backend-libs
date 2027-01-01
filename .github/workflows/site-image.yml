@@ -117,6 +117,10 @@ jobs:
       - name: Scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
+          # The runner keeps the vulnerability database on its own disk. Sending it through the GitHub cache
+          # meant downloading 1.1 GB, 3 to 4 minutes, on every scan.
+          cache: ${{ runner.environment != 'self-hosted' }}
+          cache-dir: ${{ runner.tool_cache }}/trivy
           image-ref: ${{ steps.meta.outputs.local }}
           scanners: vuln
           vuln-type: os,library
