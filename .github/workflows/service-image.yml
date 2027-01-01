@@ -231,6 +231,10 @@ jobs:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         with:
+          # The runner keeps the vulnerability database on its own disk. Sending it through the GitHub cache
+          # meant downloading 1.1 GB, 3 to 4 minutes, on every scan.
+          cache: ${{ runner.environment != 'self-hosted' }}
+          cache-dir: ${{ runner.tool_cache }}/trivy
           image-ref: ${{ steps.pin.outputs.ref }}
           scanners: vuln
           vuln-type: os,library
